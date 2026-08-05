@@ -1,0 +1,25 @@
+diagnostic_aggregator:
+  ros__parameters:
+    pub_rate: 1.0
+    base_path: Robot
+    analyzers:
+      motors:
+        type: diagnostic_aggregator/GenericAnalyzer
+        path: Motors
+        contains: ["Robot/Motors"]
+        timeout: 3.0
+      sensors:
+        type: diagnostic_aggregator/GenericAnalyzer
+        path: Sensors
+        contains: ["Robot/Sensors"]
+        timeout: 3.0
+      control:
+        type: diagnostic_aggregator/GenericAnalyzer
+        path: Control
+        contains: ["Robot/Control"]
+        timeout: 3.0
+      compute:
+        type: diagnostic_aggregator/GenericAnalyzer
+        path: Compute
+        contains: ["Robot/Compute"]
+        timeout: 3.0

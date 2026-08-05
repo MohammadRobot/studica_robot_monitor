@@ -1,0 +1,10 @@
+std_msgs/Header header
+MotorTelemetry[] motors
+float64 controller_temperature_c
+float64 temperature_age_sec
+bool pid_supported
+uint8 pid_type
+bool fault_latched
+uint8 firmware_major
+uint8 firmware_minor
+uint8 firmware_patch

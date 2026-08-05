@@ -1,0 +1,39 @@
+studica_robot_monitor:
+  ros__parameters:
+    wheel_joints:
+      - front_left_wheel_joint
+      - front_right_wheel_joint
+      - rear_left_wheel_joint
+      - rear_right_wheel_joint
+    # Titan channels in the same order as wheel_joints.
+    motor_channels: [2, 0, 3, 1]
+    required_controllers:
+      - joint_state_broadcaster
+      - imu_sensor_broadcaster
+      - robot_base_controller
+    feedback_warn_timeout_sec: 0.1
+    feedback_error_timeout_sec: 0.25
+    sensor_warn_timeout_sec: 0.5
+    sensor_error_timeout_sec: 2.0
+    camera_warn_timeout_sec: 1.0
+    camera_error_timeout_sec: 3.0
+    max_wheel_velocity_rad_s: 20.0
+    temperature_warn_c: 70.0
+    temperature_error_c: 80.0
+    # Titan controller temperature normally updates at approximately 1 Hz.
+    temperature_warn_timeout_sec: 1.5
+    temperature_error_timeout_sec: 3.0
+    disk_warn_percent: 85.0
+    disk_error_percent: 95.0
+    memory_warn_percent: 85.0
+    memory_error_percent: 95.0
+    imu_topic: /imu
+    scan_topic: /scan
+    odom_topic: /odom
+    color_topic: /camera/color/image_raw/compressed
+    depth_topic: /camera/depth/image_raw/compressedDepth
+    required_transforms:
+      - odom:base_footprint
+      - base_link:imu_link
+      - base_link:laser_frame
+      - base_link:camera_link

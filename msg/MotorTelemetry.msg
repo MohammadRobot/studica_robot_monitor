@@ -1,0 +1,11 @@
+string joint_name
+uint8 motor_channel
+float64 target_velocity_rad_s
+float64 measured_velocity_rad_s
+float64 velocity_error_rad_s
+float64 position_rad
+float64 feedback_age_sec
+bool encoder_fresh
+bool command_saturated
+uint8 health_level
+string health_message
