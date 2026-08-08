@@ -27,7 +27,7 @@ def test_expected_test_mode_diagnostics_are_non_blocking():
     )
     assert not diagnostic_blocks_motor_validation(
         "Robot/Control/TF",
-        "missing transforms: base_link:laser_frame",
+        "missing transforms: base_link:laser_scan_frame",
     )
     assert not diagnostic_blocks_motor_validation(
         "Robot/Sensors/LiDAR",

@@ -26,6 +26,7 @@ install(
 
 install(PROGRAMS
   scripts/robot_monitor
+  scripts/robot_check
   scripts/validate_motors
   DESTINATION lib/${PROJECT_NAME}
 )
@@ -33,13 +34,14 @@ install(PROGRAMS
 install(DIRECTORY config launch
   DESTINATION share/${PROJECT_NAME}
 )
-install(FILES README.md DESTINATION share/${PROJECT_NAME})
+install(FILES LICENSE README.md DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   ament_add_pytest_test(test_health test/test_health.py)
   ament_add_pytest_test(test_monitor_node test/test_monitor_node.py)
   ament_add_pytest_test(test_motor_validation test/test_motor_validation.py)
+  ament_add_pytest_test(test_robot_check test/test_robot_check.py)
 
   find_package(ament_lint_auto REQUIRED)
   find_package(ament_lint_common REQUIRED)

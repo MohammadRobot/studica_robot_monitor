@@ -35,5 +35,5 @@ studica_robot_monitor:
     required_transforms:
       - odom:base_footprint
       - base_link:imu_link
-      - base_link:laser_frame
+      - base_link:laser_scan_frame
       - base_link:camera_link

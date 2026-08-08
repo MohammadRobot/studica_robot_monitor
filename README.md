@@ -2,6 +2,33 @@
 
 Publishes a standard ROS 2 diagnostic view of the `class_4wd` robot and a structured motor topic for dashboards and recordings.
 
+## Beginner readiness check
+
+`robot_check` observes a running simulation or robot and prints a small
+PASS/WARN/FAIL table. It checks the controller manager, standard topic rates,
+TF, diagnostics, and—in hardware mode—encoder freshness, Titan MCV2 support,
+temperature, and the safety fault latch.
+
+```bash
+ros2 run studica_robot_monitor robot_check
+```
+
+The default `--mode auto` selects hardware only when it sees positive Titan
+hardware evidence. In supervised hardware classes, make the intent explicit:
+
+```bash
+ros2 run studica_robot_monitor robot_check --mode hardware --timeout 5
+```
+
+Use `--mode simulation` for Gazebo and `--strict` when warnings should fail a
+classroom or CI check. Exit code `0` means PASS or non-strict WARN, `1` means a
+required check failed (or strict WARN), and `2` means invalid arguments, setup
+failure, or cancellation.
+
+The command is read-only. It subscribes to status topics, inspects topic
+endpoints, and calls only `/controller_manager/list_controllers`. It never
+publishes `/cmd_vel`, switches controllers, or changes parameters.
+
 ## Interfaces
 
 - `/robot_status/motors` (`studica_robot_monitor/msg/MotorTelemetryArray`): per-wheel channel, target/actual velocity, velocity error, position, encoder age/freshness, saturation, and health, plus Titan temperature, firmware, PID capability, and fault latch.
@@ -22,3 +49,17 @@ ros2 run studica_robot_monitor validate_motors \
 It atomically replaces `robot_base_controller` with the inactive `motor_test_controller`, ramps and holds each wheel at `+2` and `-2 rad/s`, always sends a final zero, and restores the base controller on every exit path. Results are written beneath `~/robot_test_results` as a YAML report plus an MCAP recording. Camera recording is disabled by default; add `--include-camera` only when it is needed.
 
 This utility never invokes Titan autotune.
+
+## Development
+
+Build and run the package tests from the workspace root:
+
+```bash
+colcon build --symlink-install --packages-select studica_robot_monitor
+source install/setup.bash
+colcon test --packages-select studica_robot_monitor --event-handlers console_direct+
+colcon test-result --verbose
+```
+
+The BSD-3-Clause license is in `LICENSE`. GitHub Actions runs the Humble build,
+unit tests, and package linters on Ubuntu 22.04.

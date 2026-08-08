@@ -79,7 +79,12 @@ class RobotMonitor(Node):
         self.declare_parameter("depth_topic", "/camera/depth/image_raw/compressedDepth")
         self.declare_parameter(
             "required_transforms",
-            ["odom:base_footprint", "base_link:imu_link", "base_link:laser_frame", "base_link:camera_link"],
+            [
+                "odom:base_footprint",
+                "base_link:imu_link",
+                "base_link:laser_scan_frame",
+                "base_link:camera_link",
+            ],
         )
 
         joints = list(self.get_parameter("wheel_joints").value)
