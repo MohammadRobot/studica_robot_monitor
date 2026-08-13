@@ -15,10 +15,11 @@ from diagnostic_msgs.msg import DiagnosticArray
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+from rclpy.qos import qos_profile_sensor_data
+from rclpy.time import Time
 from rclpy.utilities import remove_ros_args
 from sensor_msgs.msg import Imu, JointState, LaserScan
-from tf2_msgs.msg import TFMessage
+from tf2_ros import Buffer, TransformListener
 
 from studica_robot_monitor.msg import MotorTelemetryArray
 
@@ -124,6 +125,7 @@ TOPIC_REQUIREMENTS = (
     ("/joint_states", 5.0),
 )
 
+
 REQUIRED_CONTROLLERS = (
     "joint_state_broadcaster",
     "imu_sensor_broadcaster",
@@ -178,6 +180,24 @@ def graph_has_path(edges: Iterable[Tuple[str, str]], start: str, goal: str) -> b
     return False
 
 
+def tf_buffer_edges(buffer: Buffer, check_lidar: bool = True) -> frozenset[Tuple[str, str]]:
+    """Return the required connectivity resolved by tf2's dynamic/static buffer."""
+    required_pairs = [
+        ("odom", "base_footprint"),
+        ("odom", "base_link"),
+        ("base_link", "imu_link"),
+    ]
+    if check_lidar:
+        required_pairs.append(("base_link", "laser_scan_frame"))
+
+    latest = Time()
+    return frozenset(
+        (parent, child)
+        for parent, child in required_pairs
+        if buffer.can_transform(parent, child, latest)
+    )
+
+
 def topic_result(
     topic: str,
     observation: TopicObservation,
@@ -222,7 +242,7 @@ def controller_result(snapshot: RobotSnapshot) -> CheckResult:
     return CheckResult("Controllers", CheckLevel.PASS, "required controllers are active")
 
 
-def tf_result(edges: Iterable[Tuple[str, str]]) -> CheckResult:
+def tf_result(edges: Iterable[Tuple[str, str]], check_lidar: bool = True) -> CheckResult:
     edges = tuple(edges)
     base_connected = graph_has_path(edges, "odom", "base_footprint") or graph_has_path(
         edges, "odom", "base_link"
@@ -232,17 +252,51 @@ def tf_result(edges: Iterable[Tuple[str, str]]) -> CheckResult:
         missing.append("odom -> base")
     if not graph_has_path(edges, "base_link", "imu_link"):
         missing.append("base_link -> imu_link")
-    if not graph_has_path(edges, "base_link", "laser_scan_frame"):
+    if check_lidar and not graph_has_path(edges, "base_link", "laser_scan_frame"):
         missing.append("base_link -> laser_scan_frame")
     if missing:
         return CheckResult("TF", CheckLevel.FAIL, "missing: " + ", ".join(missing))
-    return CheckResult("TF", CheckLevel.PASS, "base, IMU, and LiDAR frames are connected")
+    detail = (
+        "base, IMU, and LiDAR frames are connected"
+        if check_lidar
+        else "base and IMU frames are connected; LiDAR check skipped"
+    )
+    return CheckResult("TF", CheckLevel.PASS, detail)
 
 
-def diagnostics_result(snapshot: RobotSnapshot, mode: str) -> CheckResult:
+def snapshot_tf_result(snapshot: RobotSnapshot, check_lidar: bool = True) -> CheckResult:
+    """Use the long-running monitor as independent TF evidence when replay is late."""
+    direct_result = tf_result(snapshot.tf_edges, check_lidar=check_lidar)
+    if direct_result.level != CheckLevel.FAIL:
+        return direct_result
+
+    monitor_tf = next(
+        (entry for entry in snapshot.diagnostics if entry.name == "Robot/Control/TF"),
+        None,
+    )
+    if monitor_tf is None or _uint8(monitor_tf.level) != 0:
+        return direct_result
+
+    detail = (
+        "base, IMU, and LiDAR frames are connected"
+        if check_lidar
+        else "base and IMU frames are connected; LiDAR check skipped"
+    )
+    return CheckResult(
+        "TF",
+        CheckLevel.PASS,
+        detail + " (confirmed by Robot/Control/TF diagnostic)",
+    )
+
+
+def diagnostics_result(
+    snapshot: RobotSnapshot, mode: str, check_lidar: bool = True
+) -> CheckResult:
     if not snapshot.diagnostics_received:
         return CheckResult("Diagnostics", CheckLevel.FAIL, "no /diagnostics message received")
     entries = [entry for entry in snapshot.diagnostics if entry.name.startswith("Robot/")]
+    if not check_lidar:
+        entries = [entry for entry in entries if entry.name != "Robot/Sensors/LiDAR"]
     if mode == "simulation":
         entries = [
             entry
@@ -369,16 +423,23 @@ def resolve_mode(requested: str, snapshot: RobotSnapshot) -> str:
     return "hardware" if hardware_evidence or titan_diagnostic_present else "simulation"
 
 
-def evaluate_snapshot(snapshot: RobotSnapshot, requested_mode: str) -> tuple[str, list[CheckResult]]:
+def evaluate_snapshot(
+    snapshot: RobotSnapshot, requested_mode: str, check_lidar: bool = True
+) -> tuple[str, list[CheckResult]]:
     """Create a complete report from collected state without any ROS calls."""
     mode = resolve_mode(requested_mode, snapshot)
     results = [controller_result(snapshot)]
+    topic_requirements = (
+        TOPIC_REQUIREMENTS
+        if check_lidar
+        else tuple(item for item in TOPIC_REQUIREMENTS if item[0] != "/scan")
+    )
     results.extend(
         topic_result(topic, snapshot.topics.get(topic, TopicObservation()), minimum_rate)
-        for topic, minimum_rate in TOPIC_REQUIREMENTS
+        for topic, minimum_rate in topic_requirements
     )
-    results.append(tf_result(snapshot.tf_edges))
-    results.append(diagnostics_result(snapshot, mode))
+    results.append(snapshot_tf_result(snapshot, check_lidar=check_lidar))
+    results.append(diagnostics_result(snapshot, mode, check_lidar=check_lidar))
     if mode == "hardware":
         results.extend(motor_results(snapshot.motor))
     return mode, results
@@ -414,14 +475,19 @@ def format_report(mode: str, timeout: float, results: Sequence[CheckResult]) -> 
 class RobotCheckNode(Node):
     """Temporary observer node; intentionally creates no ROS publishers."""
 
-    def __init__(self) -> None:
+    def __init__(self, check_lidar: bool = True) -> None:
         super().__init__("studica_robot_check")
+        self._check_lidar = check_lidar
+        topic_requirements = (
+            TOPIC_REQUIREMENTS
+            if check_lidar
+            else tuple(item for item in TOPIC_REQUIREMENTS if item[0] != "/scan")
+        )
         self._topic_samples: Dict[str, _MutableTopicObservation] = {
-            topic: _MutableTopicObservation() for topic, _minimum_rate in TOPIC_REQUIREMENTS
+            topic: _MutableTopicObservation() for topic, _minimum_rate in topic_requirements
         }
         self._diagnostics: Dict[str, DiagnosticEntry] = {}
         self._diagnostics_received = False
-        self._tf_edges: set[Tuple[str, str]] = set()
         self._motor = MotorControllerObservation()
         self._controller_future = None
         self._controller_service_responded = False
@@ -429,7 +495,13 @@ class RobotCheckNode(Node):
 
         self.create_subscription(Odometry, "/odom", lambda message: self._sample("/odom"), qos_profile_sensor_data)
         self.create_subscription(Imu, "/imu", lambda message: self._sample("/imu"), qos_profile_sensor_data)
-        self.create_subscription(LaserScan, "/scan", lambda message: self._sample("/scan"), qos_profile_sensor_data)
+        if self._check_lidar:
+            self.create_subscription(
+                LaserScan,
+                "/scan",
+                lambda message: self._sample("/scan"),
+                qos_profile_sensor_data,
+            )
         self.create_subscription(
             JointState,
             "/joint_states",
@@ -438,11 +510,8 @@ class RobotCheckNode(Node):
         )
         self.create_subscription(DiagnosticArray, "/diagnostics", self._on_diagnostics, 10)
         self.create_subscription(MotorTelemetryArray, "/robot_status/motors", self._on_motors, 10)
-        self.create_subscription(TFMessage, "/tf", self._on_tf, qos_profile_sensor_data)
-        static_qos = QoSProfile(depth=1)
-        static_qos.reliability = ReliabilityPolicy.RELIABLE
-        static_qos.durability = DurabilityPolicy.TRANSIENT_LOCAL
-        self.create_subscription(TFMessage, "/tf_static", self._on_tf, static_qos)
+        self._tf_buffer = Buffer()
+        self._tf_listener = TransformListener(self._tf_buffer, self)
         self._controller_client = self.create_client(ListControllers, "/controller_manager/list_controllers")
 
     def _sample(self, topic: str) -> None:
@@ -461,13 +530,6 @@ class RobotCheckNode(Node):
                 _uint8(status.level),
                 status.message,
             )
-
-    def _on_tf(self, message: TFMessage) -> None:
-        for transform in message.transforms:
-            parent = _frame(transform.header.frame_id)
-            child = _frame(transform.child_frame_id)
-            if parent and child:
-                self._tf_edges.add((parent, child))
 
     def _on_motors(self, message: MotorTelemetryArray) -> None:
         motors = tuple(
@@ -525,7 +587,7 @@ class RobotCheckNode(Node):
             topics=topics,
             controller_service_responded=self._controller_service_responded,
             controllers=dict(self._controllers),
-            tf_edges=frozenset(self._tf_edges),
+            tf_edges=tf_buffer_edges(self._tf_buffer, check_lidar=self._check_lidar),
             diagnostics_received=self._diagnostics_received,
             diagnostics=tuple(self._diagnostics.values()),
             motor=self._motor,
@@ -553,6 +615,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="return failure when any check reports WARN",
     )
+    parser.add_argument(
+        "--skip-lidar",
+        action="store_true",
+        help="skip /scan, LiDAR TF, and LiDAR diagnostic requirements",
+    )
     return parser
 
 
@@ -565,14 +632,18 @@ def main(args: Optional[list[str]] = None) -> int:
     node = None
     try:
         rclpy.init(args=raw_args)
-        node = RobotCheckNode()
+        node = RobotCheckNode(check_lidar=not parsed.skip_lidar)
         deadline = time.monotonic() + parsed.timeout
         while rclpy.ok() and time.monotonic() < deadline:
             node.request_controllers_if_ready()
             rclpy.spin_once(node, timeout_sec=min(0.1, max(0.0, deadline - time.monotonic())))
             node.collect_controller_response()
         snapshot = node.snapshot()
-        mode, results = evaluate_snapshot(snapshot, parsed.mode)
+        mode, results = evaluate_snapshot(
+            snapshot,
+            parsed.mode,
+            check_lidar=not parsed.skip_lidar,
+        )
         print(format_report(mode, parsed.timeout, results))
         return report_exit_code(results, parsed.strict)
     except KeyboardInterrupt:

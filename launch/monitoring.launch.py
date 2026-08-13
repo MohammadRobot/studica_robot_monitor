@@ -18,12 +18,16 @@ def generate_launch_description():
     use_sim_time = LaunchConfiguration("use_sim_time")
     monitor_lidar = LaunchConfiguration("monitor_lidar")
     monitor_camera = LaunchConfiguration("monitor_camera")
+    monitor_color_camera = LaunchConfiguration("monitor_color_camera")
+    monitor_depth_camera = LaunchConfiguration("monitor_depth_camera")
 
     return LaunchDescription(
         [
             DeclareLaunchArgument("use_sim_time", default_value="false"),
             DeclareLaunchArgument("monitor_lidar", default_value="true"),
             DeclareLaunchArgument("monitor_camera", default_value="true"),
+            DeclareLaunchArgument("monitor_color_camera", default_value="true"),
+            DeclareLaunchArgument("monitor_depth_camera", default_value="true"),
             Node(
                 package="studica_robot_monitor",
                 executable="robot_monitor",
@@ -35,6 +39,12 @@ def generate_launch_description():
                         "use_sim_time": ParameterValue(use_sim_time, value_type=bool),
                         "monitor_lidar": ParameterValue(monitor_lidar, value_type=bool),
                         "monitor_camera": ParameterValue(monitor_camera, value_type=bool),
+                        "monitor_color_camera": ParameterValue(
+                            monitor_color_camera, value_type=bool
+                        ),
+                        "monitor_depth_camera": ParameterValue(
+                            monitor_depth_camera, value_type=bool
+                        ),
                     },
                 ],
             ),

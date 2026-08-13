@@ -17,6 +17,9 @@ from studica_robot_monitor.robot_check import (
     graph_has_path,
     report_exit_code,
     resolve_mode,
+    snapshot_tf_result,
+    tf_buffer_edges,
+    tf_result,
     topic_result,
 )
 
@@ -94,6 +97,58 @@ def test_graph_path_is_normalized_bidirectional_and_handles_cycles():
     assert not graph_has_path(edges, "odom", "laser_scan_frame")
 
 
+def test_tf_buffer_edges_uses_complete_dynamic_and_static_connectivity():
+    class FakeBuffer:
+        def __init__(self, connected):
+            self.connected = set(connected)
+
+        def can_transform(self, parent, child, _time):
+            return (parent, child) in self.connected
+
+    connected = {
+        ("odom", "base_footprint"),
+        ("base_link", "imu_link"),
+        ("base_link", "laser_scan_frame"),
+    }
+    edges = tf_buffer_edges(FakeBuffer(connected))
+    assert edges == frozenset(connected)
+    assert tf_result(edges).level == CheckLevel.PASS
+
+    without_lidar = tf_buffer_edges(FakeBuffer(connected), check_lidar=False)
+    assert ("base_link", "laser_scan_frame") not in without_lidar
+    assert tf_result(without_lidar, check_lidar=False).level == CheckLevel.PASS
+
+
+def test_current_monitor_tf_status_recovers_incomplete_local_static_replay():
+    snapshot = healthy_snapshot()
+    snapshot = replace(
+        snapshot,
+        tf_edges=frozenset({("odom", "base_footprint")}),
+    )
+
+    result = snapshot_tf_result(snapshot)
+
+    assert result.level == CheckLevel.PASS
+    assert "confirmed by Robot/Control/TF diagnostic" in result.detail
+
+
+def test_tf_fallback_requires_an_ok_monitor_status():
+    snapshot = healthy_snapshot()
+    failed_diagnostics = tuple(
+        replace(entry, level=DiagnosticStatus.ERROR, message="missing transforms")
+        if entry.name == "Robot/Control/TF"
+        else entry
+        for entry in snapshot.diagnostics
+    )
+    snapshot = replace(
+        snapshot,
+        tf_edges=frozenset({("odom", "base_footprint")}),
+        diagnostics=failed_diagnostics,
+    )
+
+    assert snapshot_tf_result(snapshot).level == CheckLevel.FAIL
+
+
 def test_topic_endpoint_message_and_rate_rules():
     assert topic_result("/cmd_vel", TopicObservation(subscribers=1), None).level == CheckLevel.PASS
     assert topic_result("/cmd_vel", TopicObservation(), None).level == CheckLevel.FAIL
@@ -154,6 +209,32 @@ def test_missing_controllers_topics_tf_and_diagnostics_fail():
     assert {"Controllers", "/cmd_vel", "/odom", "/imu", "/scan", "/joint_states", "TF", "Diagnostics"} <= failed
 
 
+def test_lidar_disabled_mode_skips_scan_tf_and_diagnostics():
+    snapshot = healthy_snapshot()
+    topics = dict(snapshot.topics)
+    topics.pop("/scan")
+    diagnostics = tuple(
+        replace(entry, level=DiagnosticStatus.ERROR, message="LiDAR unavailable")
+        if entry.name == "Robot/Sensors/LiDAR"
+        else entry
+        for entry in snapshot.diagnostics
+    )
+    snapshot = replace(
+        snapshot,
+        topics=topics,
+        tf_edges=frozenset(
+            edge for edge in snapshot.tf_edges if "laser_scan_frame" not in edge
+        ),
+        diagnostics=diagnostics,
+    )
+
+    mode, results = evaluate_snapshot(snapshot, "hardware", check_lidar=False)
+
+    assert mode == "hardware"
+    assert not any(result.name == "/scan" for result in results)
+    assert all(result.level == CheckLevel.PASS for result in results)
+
+
 def test_warning_exit_policy_and_report_are_stable():
     motor = healthy_motor(temperature=72.0)
     mode, results = evaluate_snapshot(healthy_snapshot(motor=motor), "hardware")
@@ -170,3 +251,5 @@ def test_robot_check_node_source_has_no_publishers_or_command_clients():
     assert "create_publisher" not in source
     assert "SwitchController" not in source
     assert "SetParameters" not in source
+    assert "TransformListener" in source
+    assert "TFMessage" not in source

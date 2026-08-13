@@ -1,7 +1,7 @@
 from control_msgs.msg import DynamicJointState, InterfaceValue
 from diagnostic_msgs.msg import DiagnosticStatus
 import rclpy
-from sensor_msgs.msg import Imu, LaserScan
+from sensor_msgs.msg import CameraInfo, Imu, LaserScan
 
 from studica_robot_monitor.health import ERROR, OK
 from studica_robot_monitor.monitor_node import RobotMonitor
@@ -66,6 +66,16 @@ def dynamic_state(
 
 def status_named(statuses, name):
     return next(status for status in statuses if status.name == name)
+
+
+def camera_info(frame_id="camera_optical_frame", width=640, height=480):
+    message = CameraInfo()
+    message.header.stamp.sec = 123
+    message.header.stamp.nanosec = 456
+    message.header.frame_id = frame_id
+    message.width = width
+    message.height = height
+    return message
 
 
 def test_synthetic_healthy_stale_reversed_stuck_and_recovery():
@@ -140,6 +150,70 @@ def test_synthetic_malformed_sensors_overtemperature_and_controllers():
             "robot_base_controller": "active",
         }
         assert node._controller_diagnostic().level == DiagnosticStatus.OK
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_camera_info_health_is_lightweight_and_validates_metadata():
+    rclpy.init()
+    node = RobotMonitor()
+    now = [300.0]
+    node._now = lambda: now[0]
+    try:
+        assert node.get_parameter("color_info_topic").value == "/camera/color/camera_info"
+        assert node.get_parameter("depth_info_topic").value == "/camera/depth/camera_info"
+
+        node._record("color", camera_info("camera_color_optical_frame"))
+        node._record("depth", camera_info("camera_depth_optical_frame"))
+        statuses = node._sensor_diagnostics()
+
+        color = status_named(statuses, "Robot/Sensors/Color Camera")
+        depth = status_named(statuses, "Robot/Sensors/Depth Camera")
+        assert color.level == DiagnosticStatus.OK
+        assert depth.level == DiagnosticStatus.OK
+        color_values = {value.key: value.value for value in color.values}
+        assert color_values["frame_id"] == "camera_color_optical_frame"
+        assert color_values["width"] == "640"
+        assert color_values["height"] == "480"
+        assert color_values["stamp"] == "123.000000456"
+
+        node._record("color", camera_info(frame_id=""))
+        malformed = status_named(node._sensor_diagnostics(), "Robot/Sensors/Color Camera")
+        assert malformed.level == DiagnosticStatus.ERROR
+        assert malformed.message == "camera frame ID is empty"
+
+        invalid_dimensions = camera_info(width=0)
+        node._record("depth", invalid_dimensions)
+        malformed = status_named(node._sensor_diagnostics(), "Robot/Sensors/Depth Camera")
+        assert malformed.level == DiagnosticStatus.ERROR
+        assert malformed.message == "camera dimensions are invalid"
+
+        zero_stamp = camera_info()
+        zero_stamp.header.stamp.sec = 0
+        zero_stamp.header.stamp.nanosec = 0
+        node._record("depth", zero_stamp)
+        malformed = status_named(node._sensor_diagnostics(), "Robot/Sensors/Depth Camera")
+        assert malformed.level == DiagnosticStatus.ERROR
+        assert malformed.message == "camera timestamp is zero"
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_disabled_color_stream_is_not_reported_as_missing():
+    rclpy.init()
+    node = RobotMonitor()
+    now = [400.0]
+    node._now = lambda: now[0]
+    try:
+        node._monitor_color_camera = False
+        node._record("depth", camera_info("camera_depth_optical_frame", 320, 240))
+
+        statuses = node._sensor_diagnostics()
+        names = {status.name for status in statuses}
+        assert "Robot/Sensors/Color Camera" not in names
+        assert status_named(statuses, "Robot/Sensors/Depth Camera").level == DiagnosticStatus.OK
     finally:
         node.destroy_node()
         rclpy.shutdown()

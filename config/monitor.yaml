@@ -27,11 +27,15 @@ studica_robot_monitor:
     disk_error_percent: 95.0
     memory_warn_percent: 85.0
     memory_error_percent: 95.0
+    # Launch overrides these to match the enabled physical camera streams.
+    monitor_color_camera: true
+    monitor_depth_camera: true
     imu_topic: /imu
     scan_topic: /scan
     odom_topic: /odom
-    color_topic: /camera/color/image_raw/compressed
-    depth_topic: /camera/depth/image_raw/compressedDepth
+    # CameraInfo follows each active stream without forcing image compression.
+    color_info_topic: /camera/color/camera_info
+    depth_info_topic: /camera/depth/camera_info
     required_transforms:
       - odom:base_footprint
       - base_link:imu_link

@@ -17,7 +17,7 @@ from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
-from sensor_msgs.msg import CompressedImage, Imu, LaserScan
+from sensor_msgs.msg import CameraInfo, Imu, LaserScan
 from tf2_ros import Buffer, TransformListener
 
 from studica_robot_monitor.health import ERROR, OK, STALE, WARN, age_health, motor_health
@@ -33,6 +33,20 @@ def _value(key: str, value: object) -> KeyValue:
 
 def _finite(values: Iterable[float]) -> bool:
     return all(math.isfinite(value) for value in values)
+
+
+def camera_info_error(message: CameraInfo) -> Optional[str]:
+    """Return a concise reason when camera stream metadata is malformed."""
+    stamp = message.header.stamp
+    if not message.header.frame_id.strip():
+        return "camera frame ID is empty"
+    if stamp.sec < 0 or stamp.nanosec < 0 or stamp.nanosec >= 1_000_000_000:
+        return "camera timestamp is invalid"
+    if stamp.sec == 0 and stamp.nanosec == 0:
+        return "camera timestamp is zero"
+    if message.width <= 0 or message.height <= 0:
+        return "camera dimensions are invalid"
+    return None
 
 
 class RobotMonitor(Node):
@@ -72,11 +86,13 @@ class RobotMonitor(Node):
         self.declare_parameter("memory_error_percent", 95.0)
         self.declare_parameter("monitor_lidar", True)
         self.declare_parameter("monitor_camera", True)
+        self.declare_parameter("monitor_color_camera", True)
+        self.declare_parameter("monitor_depth_camera", True)
         self.declare_parameter("imu_topic", "/imu")
         self.declare_parameter("scan_topic", "/scan")
         self.declare_parameter("odom_topic", "/odom")
-        self.declare_parameter("color_topic", "/camera/color/image_raw/compressed")
-        self.declare_parameter("depth_topic", "/camera/depth/image_raw/compressedDepth")
+        self.declare_parameter("color_info_topic", "/camera/color/camera_info")
+        self.declare_parameter("depth_info_topic", "/camera/depth/camera_info")
         self.declare_parameter(
             "required_transforms",
             [
@@ -110,6 +126,12 @@ class RobotMonitor(Node):
         )
         self._monitor_lidar = bool(self.get_parameter("monitor_lidar").value)
         self._monitor_camera = bool(self.get_parameter("monitor_camera").value)
+        self._monitor_color_camera = self._monitor_camera and bool(
+            self.get_parameter("monitor_color_camera").value
+        )
+        self._monitor_depth_camera = self._monitor_camera and bool(
+            self.get_parameter("monitor_depth_camera").value
+        )
 
         self._last_seen: Dict[str, float] = {}
         self._rates: Dict[str, float] = {}
@@ -118,8 +140,8 @@ class RobotMonitor(Node):
         self._last_imu: Optional[Imu] = None
         self._last_scan: Optional[LaserScan] = None
         self._last_odom: Optional[Odometry] = None
-        self._last_color: Optional[CompressedImage] = None
-        self._last_depth: Optional[CompressedImage] = None
+        self._last_color: Optional[CameraInfo] = None
+        self._last_depth: Optional[CameraInfo] = None
         self._controller_states: Dict[str, str] = {}
         self._controller_query_pending = False
         self._bad_since: Dict[str, float] = {}
@@ -147,16 +169,17 @@ class RobotMonitor(Node):
                 lambda message: self._record("scan", message),
                 qos_profile_sensor_data,
             )
-        if self._monitor_camera:
+        if self._monitor_color_camera:
             self.create_subscription(
-                CompressedImage,
-                str(self.get_parameter("color_topic").value),
+                CameraInfo,
+                str(self.get_parameter("color_info_topic").value),
                 lambda message: self._record("color", message),
                 qos_profile_sensor_data,
             )
+        if self._monitor_depth_camera:
             self.create_subscription(
-                CompressedImage,
-                str(self.get_parameter("depth_topic").value),
+                CameraInfo,
+                str(self.get_parameter("depth_info_topic").value),
                 lambda message: self._record("depth", message),
                 qos_profile_sensor_data,
             )
@@ -432,22 +455,44 @@ class RobotMonitor(Node):
                 )
             )
 
-        if self._monitor_camera:
-            for key, label in (("color", "Color Camera"), ("depth", "Depth Camera")):
-                age = self._age(key)
-                result = age_health(age, self._warn_camera, self._error_camera)
-                level, message = result.level, result.message
-                image = getattr(self, f"_last_{key}")
-                if image is not None and (not image.data or not image.format.strip()):
-                    level, message = ERROR, "malformed compressed image"
-                statuses.append(
-                    self._status(
-                        level,
-                        f"Robot/Sensors/{label}",
-                        message,
-                        [_value("age_sec", age), _value("rate_hz", f"{self._rates.get(key, 0.0):.2f}")],
-                    )
+        camera_streams = []
+        if self._monitor_color_camera:
+            camera_streams.append(("color", "Color Camera"))
+        if self._monitor_depth_camera:
+            camera_streams.append(("depth", "Depth Camera"))
+        for key, label in camera_streams:
+            age = self._age(key)
+            result = age_health(age, self._warn_camera, self._error_camera)
+            level, message = result.level, result.message
+            camera_info = getattr(self, f"_last_{key}")
+            values = [
+                _value("age_sec", age),
+                _value("rate_hz", f"{self._rates.get(key, 0.0):.2f}"),
+            ]
+            if camera_info is not None:
+                metadata_error = camera_info_error(camera_info)
+                if metadata_error is not None:
+                    level, message = ERROR, metadata_error
+                values.extend(
+                    [
+                        _value("frame_id", camera_info.header.frame_id),
+                        _value("width", camera_info.width),
+                        _value("height", camera_info.height),
+                        _value(
+                            "stamp",
+                            f"{camera_info.header.stamp.sec}."
+                            f"{camera_info.header.stamp.nanosec:09d}",
+                        ),
+                    ]
                 )
+            statuses.append(
+                self._status(
+                    level,
+                    f"Robot/Sensors/{label}",
+                    message,
+                    values,
+                )
+            )
 
         age = self._age("odom")
         result = age_health(age, self._warn_sensor, self._error_sensor)

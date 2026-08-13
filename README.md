@@ -20,6 +20,16 @@ hardware evidence. In supervised hardware classes, make the intent explicit:
 ros2 run studica_robot_monitor robot_check --mode hardware --timeout 5
 ```
 
+For a deliberate motor-only launch that used `use_lidar:=false`, skip the scan,
+LiDAR TF, and LiDAR diagnostic requirements together:
+
+```bash
+ros2 run studica_robot_monitor robot_check \
+  --mode hardware --timeout 5 --skip-lidar
+```
+
+Do not use `--skip-lidar` when the LiDAR was expected to be running.
+
 Use `--mode simulation` for Gazebo and `--strict` when warnings should fail a
 classroom or CI check. Exit code `0` means PASS or non-strict WARN, `1` means a
 required check failed (or strict WARN), and `2` means invalid arguments, setup
@@ -29,13 +39,24 @@ The command is read-only. It subscribes to status topics, inspects topic
 endpoints, and calls only `/controller_manager/list_controllers`. It never
 publishes `/cmd_vel`, switches controllers, or changes parameters.
 
+The temporary checker first validates TF with its own buffer. If static TF
+replay is delayed under load, it accepts an `OK` `Robot/Control/TF` status from
+the continuously running monitor as independent current evidence. A missing or
+non-OK monitor TF status never overrides a failed local check.
+
 ## Interfaces
 
 - `/robot_status/motors` (`studica_robot_monitor/msg/MotorTelemetryArray`): per-wheel channel, target/actual velocity, velocity error, position, encoder age/freshness, saturation, and health, plus Titan temperature, firmware, PID capability, and fault latch.
 - `/diagnostics` (`diagnostic_msgs/msg/DiagnosticArray`): motors, sensors, controllers, TF, Titan, and Raspberry Pi compute health.
 - `/diagnostics_agg` and `/diagnostics_toplevel_state`: produced by `diagnostic_aggregator`, grouped under Motors, Sensors, Control, and Compute.
 
-The monitor consumes `/dynamic_joint_states`, `/imu`, `/scan`, `/odom`, compressed color/depth images, TF, and controller-manager state. Its pure health rules are unit-tested in `test/test_health.py`.
+The monitor consumes `/dynamic_joint_states`, `/imu`, `/scan`, `/odom`, color
+and depth `CameraInfo`, TF, and controller-manager state. Camera health checks
+use the lightweight calibration metadata published with each active stream;
+they do not subscribe to compressed images or activate image-transport
+encoders. `monitor_color_camera` and `monitor_depth_camera` let bringup check
+only the streams that were deliberately enabled. Its pure health rules are
+unit-tested in `test/test_health.py`.
 
 ## Guarded wheel validation
 
