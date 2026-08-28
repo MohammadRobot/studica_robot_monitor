@@ -99,6 +99,7 @@ def test_graph_path_is_normalized_bidirectional_and_handles_cycles():
 
 def test_tf_buffer_edges_uses_complete_dynamic_and_static_connectivity():
     class FakeBuffer:
+
         def __init__(self, connected):
             self.connected = set(connected)
 
