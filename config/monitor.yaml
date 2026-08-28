@@ -30,6 +30,8 @@ studica_robot_monitor:
     # Launch overrides these to match the enabled physical camera streams.
     monitor_color_camera: true
     monitor_depth_camera: true
+    # The main robot launch enables this only for physical VMX hardware.
+    monitor_hardware_safety: false
     imu_topic: /imu
     scan_topic: /scan
     odom_topic: /odom

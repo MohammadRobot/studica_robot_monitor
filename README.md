@@ -7,7 +7,8 @@ Publishes a standard ROS 2 diagnostic view of the `class_4wd` robot and a struct
 `robot_check` observes a running simulation or robot and prints a small
 PASS/WARN/FAIL table. It checks the controller manager, standard topic rates,
 TF, diagnostics, and—in hardware mode—encoder freshness, Titan MCV2 support,
-temperature, and the safety fault latch.
+temperature, the Titan fault latch, and the fail-closed local/E-stop hardware
+safety gate.
 
 ```bash
 ros2 run studica_robot_monitor robot_check
@@ -47,7 +48,9 @@ non-OK monitor TF status never overrides a failed local check.
 ## Interfaces
 
 - `/robot_status/motors` (`studica_robot_monitor/msg/MotorTelemetryArray`): per-wheel channel, target/actual velocity, velocity error, position, encoder age/freshness, saturation, and health, plus Titan temperature, firmware, PID capability, and fault latch.
-- `/diagnostics` (`diagnostic_msgs/msg/DiagnosticArray`): motors, sensors, controllers, TF, Titan, and Raspberry Pi compute health.
+- `/diagnostics` (`diagnostic_msgs/msg/DiagnosticArray`): motors, sensors,
+  controllers, TF, Titan, physical hardware safety, and Raspberry Pi compute
+  health. `Robot/Control/HardwareSafety` is enabled only in hardware mode.
 - `/diagnostics_agg` and `/diagnostics_toplevel_state`: produced by `diagnostic_aggregator`, grouped under Motors, Sensors, Control, and Compute.
 
 The monitor consumes `/dynamic_joint_states`, `/imu`, `/scan`, `/odom`, color
@@ -57,6 +60,12 @@ they do not subscribe to compressed images or activate image-transport
 encoders. `monitor_color_camera` and `monitor_depth_camera` let bringup check
 only the streams that were deliberately enabled. Its pure health rules are
 unit-tested in `test/test_health.py`.
+
+The physical safety diagnostic decodes the `hardware_safety` interfaces from
+`/dynamic_joint_states`. Missing, non-finite, malformed, E-stop-not-OK,
+drive-unhealthy, fault-latched, or internally inconsistent state is an error.
+`WAITING_FOR_SAFE_RELEASE` is a warning; `READY` and consistent `ENABLED` states
+are healthy. This path is read-only and cannot authorize motion.
 
 ## Guarded wheel validation
 

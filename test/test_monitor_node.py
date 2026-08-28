@@ -24,6 +24,7 @@ def dynamic_state(
     pid_supported=1.0,
     pid_type=2.0,
     temperature_age=0.01,
+    safety=None,
 ):
     message = DynamicJointState()
     message.joint_names = JOINTS + ["titan_controller"]
@@ -61,6 +62,22 @@ def dynamic_state(
         4.0,
     ]
     message.interface_values.append(titan)
+    if safety is not None:
+        safety_values = {
+            "input_valid": 1.0,
+            "estop_ok": 1.0,
+            "enable_active": 0.0,
+            "drive_healthy": 1.0,
+            "motion_enabled": 0.0,
+            "gate_state": 1.0,
+            "fault_reason": 0.0,
+        }
+        safety_values.update(safety)
+        hardware_safety = InterfaceValue()
+        hardware_safety.interface_names = list(safety_values)
+        hardware_safety.values = list(safety_values.values())
+        message.joint_names.append("hardware_safety")
+        message.interface_values.append(hardware_safety)
     return message
 
 
@@ -214,6 +231,57 @@ def test_disabled_color_stream_is_not_reported_as_missing():
         names = {status.name for status in statuses}
         assert "Robot/Sensors/Color Camera" not in names
         assert status_named(statuses, "Robot/Sensors/Depth Camera").level == DiagnosticStatus.OK
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+def test_hardware_safety_diagnostic_is_fail_closed_and_state_aware():
+    rclpy.init()
+    node = RobotMonitor()
+    node._monitor_hardware_safety = True
+    try:
+        node._on_joint_state(dynamic_state())
+        missing = node._hardware_safety_diagnostic()
+        assert missing.level == DiagnosticStatus.ERROR
+        assert missing.message == "hardware safety state is missing"
+
+        node._on_joint_state(dynamic_state(safety={}))
+        ready = node._hardware_safety_diagnostic()
+        assert ready.level == DiagnosticStatus.OK
+        assert "ready" in ready.message
+
+        node._on_joint_state(
+            dynamic_state(
+                safety={
+                    "enable_active": 1.0,
+                    "motion_enabled": 1.0,
+                    "gate_state": 2.0,
+                }
+            )
+        )
+        enabled = node._hardware_safety_diagnostic()
+        assert enabled.level == DiagnosticStatus.OK
+        assert "authorization is active" in enabled.message
+
+        for unsafe_values, expected in (
+            ({"input_valid": 0.0, "gate_state": 3.0, "fault_reason": 1.0}, "input read"),
+            ({"estop_ok": 0.0, "gate_state": 3.0, "fault_reason": 2.0}, "E-stop"),
+            ({"drive_healthy": 0.0, "gate_state": 3.0, "fault_reason": 3.0}, "drive health"),
+            ({"gate_state": 3.0, "fault_reason": 4.0}, "fault latched"),
+            ({"motion_enabled": 1.0}, "disagree"),
+        ):
+            node._on_joint_state(dynamic_state(safety=unsafe_values))
+            unsafe = node._hardware_safety_diagnostic()
+            assert unsafe.level == DiagnosticStatus.ERROR
+            assert expected in unsafe.message
+
+        node._on_joint_state(
+            dynamic_state(safety={"enable_active": 1.0, "gate_state": 0.0})
+        )
+        waiting = node._hardware_safety_diagnostic()
+        assert waiting.level == DiagnosticStatus.WARN
+        assert "held OFF" in waiting.message
     finally:
         node.destroy_node()
         rclpy.shutdown()

@@ -20,6 +20,7 @@ def generate_launch_description():
     monitor_camera = LaunchConfiguration("monitor_camera")
     monitor_color_camera = LaunchConfiguration("monitor_color_camera")
     monitor_depth_camera = LaunchConfiguration("monitor_depth_camera")
+    monitor_hardware_safety = LaunchConfiguration("monitor_hardware_safety")
 
     return LaunchDescription(
         [
@@ -28,6 +29,7 @@ def generate_launch_description():
             DeclareLaunchArgument("monitor_camera", default_value="true"),
             DeclareLaunchArgument("monitor_color_camera", default_value="true"),
             DeclareLaunchArgument("monitor_depth_camera", default_value="true"),
+            DeclareLaunchArgument("monitor_hardware_safety", default_value="false"),
             Node(
                 package="studica_robot_monitor",
                 executable="robot_monitor",
@@ -44,6 +46,9 @@ def generate_launch_description():
                         ),
                         "monitor_depth_camera": ParameterValue(
                             monitor_depth_camera, value_type=bool
+                        ),
+                        "monitor_hardware_safety": ParameterValue(
+                            monitor_hardware_safety, value_type=bool
                         ),
                     },
                 ],

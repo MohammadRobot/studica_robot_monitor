@@ -24,6 +24,30 @@ from studica_robot_monitor.health import ERROR, OK, STALE, WARN, age_health, mot
 from studica_robot_monitor.msg import MotorTelemetry, MotorTelemetryArray
 
 
+SAFETY_GATE_STATES = {
+    0: "WAITING_FOR_SAFE_RELEASE",
+    1: "READY",
+    2: "ENABLED",
+    3: "FAULT_LATCHED",
+}
+SAFETY_FAULT_REASONS = {
+    0: "NONE",
+    1: "INPUT_INVALID",
+    2: "ESTOP_NOT_OK",
+    3: "DRIVE_UNHEALTHY",
+    4: "TIME_INVALID",
+}
+SAFETY_INTERFACES = {
+    "input_valid",
+    "estop_ok",
+    "enable_active",
+    "drive_healthy",
+    "motion_enabled",
+    "gate_state",
+    "fault_reason",
+}
+
+
 def _value(key: str, value: object) -> KeyValue:
     item = KeyValue()
     item.key = key
@@ -88,6 +112,7 @@ class RobotMonitor(Node):
         self.declare_parameter("monitor_camera", True)
         self.declare_parameter("monitor_color_camera", True)
         self.declare_parameter("monitor_depth_camera", True)
+        self.declare_parameter("monitor_hardware_safety", False)
         self.declare_parameter("imu_topic", "/imu")
         self.declare_parameter("scan_topic", "/scan")
         self.declare_parameter("odom_topic", "/odom")
@@ -132,11 +157,15 @@ class RobotMonitor(Node):
         self._monitor_depth_camera = self._monitor_camera and bool(
             self.get_parameter("monitor_depth_camera").value
         )
+        self._monitor_hardware_safety = bool(
+            self.get_parameter("monitor_hardware_safety").value
+        )
 
         self._last_seen: Dict[str, float] = {}
         self._rates: Dict[str, float] = {}
         self._joint_interfaces: Dict[str, Dict[str, float]] = {}
         self._titan_interfaces: Dict[str, float] = {}
+        self._hardware_safety_interfaces: Dict[str, float] = {}
         self._last_imu: Optional[Imu] = None
         self._last_scan: Optional[LaserScan] = None
         self._last_odom: Optional[Odometry] = None
@@ -213,6 +242,7 @@ class RobotMonitor(Node):
             parsed[name] = dict(zip(interface_values.interface_names, interface_values.values))
         self._joint_interfaces = parsed
         self._titan_interfaces = parsed.get("titan_controller", {})
+        self._hardware_safety_interfaces = parsed.get("hardware_safety", {})
 
     def _age(self, key: str) -> float:
         stamp = self._last_seen.get(key)
@@ -401,6 +431,104 @@ class RobotMonitor(Node):
                     f"{int(titan.get('firmware_patch', 0))}",
                 ),
             ],
+        )
+
+    def _hardware_safety_diagnostic(self) -> DiagnosticStatus:
+        safety = self._hardware_safety_interfaces
+        if not safety:
+            return self._status(
+                ERROR,
+                "Robot/Control/HardwareSafety",
+                "hardware safety state is missing",
+            )
+
+        missing = sorted(SAFETY_INTERFACES - safety.keys())
+        if missing:
+            return self._status(
+                ERROR,
+                "Robot/Control/HardwareSafety",
+                f"hardware safety interfaces missing: {', '.join(missing)}",
+            )
+        if not _finite(safety[name] for name in SAFETY_INTERFACES):
+            return self._status(
+                ERROR,
+                "Robot/Control/HardwareSafety",
+                "hardware safety state contains non-finite values",
+            )
+
+        boolean_names = (
+            "input_valid",
+            "estop_ok",
+            "enable_active",
+            "drive_healthy",
+            "motion_enabled",
+        )
+        malformed_booleans = sorted(
+            name for name in boolean_names if safety[name] not in (0.0, 1.0)
+        )
+        gate_state_value = safety["gate_state"]
+        fault_reason_value = safety["fault_reason"]
+        gate_state = int(gate_state_value)
+        fault_reason = int(fault_reason_value)
+        if (
+            malformed_booleans
+            or gate_state_value != float(gate_state)
+            or gate_state not in SAFETY_GATE_STATES
+            or fault_reason_value != float(fault_reason)
+            or fault_reason not in SAFETY_FAULT_REASONS
+        ):
+            return self._status(
+                ERROR,
+                "Robot/Control/HardwareSafety",
+                "hardware safety state encoding is invalid",
+            )
+
+        input_valid = safety["input_valid"] == 1.0
+        estop_ok = safety["estop_ok"] == 1.0
+        enable_active = safety["enable_active"] == 1.0
+        drive_healthy = safety["drive_healthy"] == 1.0
+        motion_enabled = safety["motion_enabled"] == 1.0
+        state_name = SAFETY_GATE_STATES[gate_state]
+        fault_name = SAFETY_FAULT_REASONS[fault_reason]
+        values = [
+            _value("input_valid", input_valid),
+            _value("estop_ok", estop_ok),
+            _value("enable_active", enable_active),
+            _value("drive_healthy", drive_healthy),
+            _value("motion_enabled", motion_enabled),
+            _value("gate_state", state_name),
+            _value("fault_reason", fault_name),
+        ]
+
+        if motion_enabled != (gate_state == 2):
+            return self._status(
+                ERROR,
+                "Robot/Control/HardwareSafety",
+                "motion authorization and gate state disagree",
+                values,
+            )
+        if not input_valid:
+            level, message = ERROR, "physical safety input read is invalid"
+        elif not estop_ok:
+            level, message = ERROR, "physical E-stop status is not OK"
+        elif not drive_healthy:
+            level, message = ERROR, "drive health blocks local authorization"
+        elif gate_state == 3 or fault_reason != 0:
+            level, message = ERROR, f"local safety fault latched: {fault_name}"
+        elif gate_state == 0:
+            level, message = WARN, "waiting for local enable to be held OFF"
+        elif gate_state == 1 and enable_active:
+            level, message = WARN, "local enable debounce is in progress"
+        elif gate_state == 1:
+            level, message = OK, "hardware safe and ready; local enable is OFF"
+        else:
+            level, message = OK, "local hardware motion authorization is active"
+
+        return self._status(
+            level,
+            "Robot/Control/HardwareSafety",
+            message,
+            values,
         )
 
     def _sensor_diagnostics(self) -> list[DiagnosticStatus]:
@@ -631,6 +759,8 @@ class RobotMonitor(Node):
         message.header.stamp = self.get_clock().now().to_msg()
         message.status = self._motor_diagnostics()
         message.status.append(self._titan_diagnostic())
+        if self._monitor_hardware_safety:
+            message.status.append(self._hardware_safety_diagnostic())
         message.status.extend(self._sensor_diagnostics())
         message.status.append(self._controller_diagnostic())
         message.status.append(self._tf_diagnostic())
