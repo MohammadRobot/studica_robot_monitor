@@ -38,10 +38,22 @@ install(FILES LICENSE README.md DESTINATION share/${PROJECT_NAME})
 
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
-  ament_add_pytest_test(test_health test/test_health.py)
-  ament_add_pytest_test(test_monitor_node test/test_monitor_node.py)
-  ament_add_pytest_test(test_motor_validation test/test_motor_validation.py)
-  ament_add_pytest_test(test_robot_check test/test_robot_check.py)
+  ament_add_pytest_test(
+    test_health test/test_health.py
+    APPEND_ENV "PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}"
+  )
+  ament_add_pytest_test(
+    test_monitor_node test/test_monitor_node.py
+    APPEND_ENV "PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}"
+  )
+  ament_add_pytest_test(
+    test_motor_validation test/test_motor_validation.py
+    APPEND_ENV "PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}"
+  )
+  ament_add_pytest_test(
+    test_robot_check test/test_robot_check.py
+    APPEND_ENV "PYTHONPATH=${CMAKE_INSTALL_PREFIX}/${PYTHON_INSTALL_DIR}"
+  )
 
   find_package(ament_lint_auto REQUIRED)
   find_package(ament_lint_common REQUIRED)
