@@ -13,6 +13,7 @@ import time
 from typing import Optional
 
 from builtin_interfaces.msg import Duration as DurationMessage
+from control_msgs.msg import DynamicJointState
 from controller_manager_msgs.srv import ConfigureController, ListControllers, LoadController, SwitchController
 from diagnostic_msgs.msg import DiagnosticArray
 import rclpy
@@ -31,6 +32,41 @@ JOINTS = [
     "rear_right_wheel_joint",
 ]
 TELEMETRY_TIMEOUT_SEC = 0.5
+HARDWARE_SAFETY_TIMEOUT_SEC = 0.5
+HARDWARE_SAFETY_FIELDS = {
+    "input_valid",
+    "estop_ok",
+    "enable_active",
+    "drive_healthy",
+    "motion_enabled",
+    "gate_state",
+    "fault_reason",
+}
+
+
+def hardware_safety_allows_motion(values: dict[str, float]) -> bool:
+    """Return true only for a complete, internally consistent ENABLED gate."""
+    if set(values) != HARDWARE_SAFETY_FIELDS:
+        return False
+    if not all(math.isfinite(value) for value in values.values()):
+        return False
+    return (
+        values["input_valid"] == 1.0
+        and values["estop_ok"] == 1.0
+        and values["enable_active"] == 1.0
+        and values["drive_healthy"] == 1.0
+        and values["motion_enabled"] == 1.0
+        and values["gate_state"] == 2.0
+        and values["fault_reason"] == 0.0
+    )
+
+
+def _write_report(path: Path, report: dict) -> None:
+    """Atomically persist the latest report so a later interruption cannot erase trials."""
+    temporary_path = path.with_name(f".{path.name}.tmp")
+    with temporary_path.open("w", encoding="utf-8") as stream:
+        yaml.safe_dump(report, stream, sort_keys=False)
+    temporary_path.replace(path)
 
 
 @dataclass
@@ -58,6 +94,8 @@ class MotorValidator(Node):
         self.cancelled = False
         self.latest_telemetry: Optional[MotorTelemetryArray] = None
         self.telemetry_received_at = 0.0
+        self.latest_hardware_safety: dict[str, float] = {}
+        self.hardware_safety_received_at = 0.0
         self.diagnostic_errors: set[str] = set()
         self.blocking_diagnostic_errors: set[str] = set()
         self.command_publisher = self.create_publisher(
@@ -66,6 +104,12 @@ class MotorValidator(Node):
             10,
         )
         self.create_subscription(MotorTelemetryArray, "/robot_status/motors", self._on_telemetry, 10)
+        self.create_subscription(
+            DynamicJointState,
+            "/dynamic_joint_states",
+            self._on_dynamic_joint_states,
+            10,
+        )
         self.create_subscription(DiagnosticArray, "/diagnostics", self._on_diagnostics, 10)
         manager = arguments.controller_manager.rstrip("/")
         self.list_client = self.create_client(ListControllers, f"{manager}/list_controllers")
@@ -79,6 +123,21 @@ class MotorValidator(Node):
     def _on_telemetry(self, message: MotorTelemetryArray) -> None:
         self.latest_telemetry = message
         self.telemetry_received_at = time.monotonic()
+
+    def _on_dynamic_joint_states(self, message: DynamicJointState) -> None:
+        self.hardware_safety_received_at = time.monotonic()
+        try:
+            index = message.joint_names.index("hardware_safety")
+            interface_values = message.interface_values[index]
+        except (ValueError, IndexError):
+            self.latest_hardware_safety = {}
+            return
+        if len(interface_values.interface_names) != len(interface_values.values):
+            self.latest_hardware_safety = {}
+            return
+        self.latest_hardware_safety = dict(
+            zip(interface_values.interface_names, interface_values.values)
+        )
 
     def _on_diagnostics(self, message: DiagnosticArray) -> None:
         for status in message.status:
@@ -158,13 +217,35 @@ class MotorValidator(Node):
         message.data = [float(value) for value in commands]
         self.command_publisher.publish(message)
 
+    def motion_is_authorized(self) -> bool:
+        return (
+            time.monotonic() - self.hardware_safety_received_at
+            <= HARDWARE_SAFETY_TIMEOUT_SEC
+            and hardware_safety_allows_motion(self.latest_hardware_safety)
+        )
+
+    def wait_for_motion_authorization(self, timeout: float = 5.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            rclpy.spin_once(self, timeout_sec=0.05)
+            if self.motion_is_authorized():
+                return
+        raise RuntimeError(
+            "hardware motion gate is not ENABLED; hold the reviewed local enable control"
+        )
+
     def command_for(self, duration: float, commands: list[float], samples: list[dict]) -> None:
         start = time.monotonic()
         while time.monotonic() - start < duration:
             if self.cancelled:
                 raise KeyboardInterrupt("validation cancelled")
-            self.publish_command(commands)
             rclpy.spin_once(self, timeout_sec=0.02)
+            if any(abs(command) > 0.0 for command in commands) and not self.motion_is_authorized():
+                raise RuntimeError("hardware motion authorization was lost during validation")
+            if self.blocking_diagnostic_errors:
+                details = "; ".join(sorted(self.blocking_diagnostic_errors))
+                raise RuntimeError(f"blocking diagnostic during validation: {details}")
+            self.publish_command(commands)
             if (
                 self.latest_telemetry is None
                 or time.monotonic() - self.telemetry_received_at > TELEMETRY_TIMEOUT_SEC
@@ -315,6 +396,11 @@ def _arguments() -> argparse.Namespace:
         action="store_true",
         help="confirm a reachable physical emergency stop is ready",
     )
+    parser.add_argument(
+        "--battery-ready",
+        action="store_true",
+        help="confirm the battery is charged and suitable for the loaded wheel test",
+    )
     parser.add_argument("--controller-manager", default="/controller_manager")
     parser.add_argument("--base-controller", default="robot_base_controller")
     parser.add_argument("--test-controller", default="motor_test_controller")
@@ -379,9 +465,14 @@ def _stop_recording(process: Optional[subprocess.Popen]) -> None:
 
 def main() -> None:
     arguments = _arguments()
-    if not arguments.robot_lifted or not arguments.emergency_stop_ready:
+    if (
+        not arguments.robot_lifted
+        or not arguments.emergency_stop_ready
+        or not arguments.battery_ready
+    ):
         raise SystemExit(
-            "Refusing motion: pass both --robot-lifted and --emergency-stop-ready after physically verifying them."
+            "Refusing motion: pass --robot-lifted, --emergency-stop-ready, and "
+            "--battery-ready after physically verifying all three conditions."
         )
     if arguments.target_rad_s <= 0.0 or not math.isfinite(arguments.target_rad_s):
         raise SystemExit("--target-rad-s must be finite and positive")
@@ -396,6 +487,7 @@ def main() -> None:
         "timestamp_utc": timestamp,
         "robot_lifted_confirmed": True,
         "emergency_stop_ready_confirmed": True,
+        "battery_ready_confirmed": True,
         "parameters": {
             "target_rad_s": arguments.target_rad_s,
             "ramp_seconds": arguments.ramp_seconds,
@@ -409,6 +501,7 @@ def main() -> None:
         "diagnostic_errors": [],
         "blocking_diagnostic_errors": [],
     }
+    _write_report(report_path, report)
 
     rclpy.init()
     node = MotorValidator(arguments)
@@ -423,22 +516,33 @@ def main() -> None:
         node.wait_for_services()
         node.ensure_test_controller_inactive()
         recording = _start_recording(run_directory / "telemetry", arguments.include_camera)
+        node.wait_for_motion_authorization()
         node.switch([arguments.test_controller], [arguments.base_controller])
         node.wait_for_fresh_telemetry()
         node.zero_for()
-        results = []
         for joint_index in range(len(JOINTS)):
             for target in (arguments.target_rad_s, -arguments.target_rad_s):
                 result = node.run_trial(joint_index, target)
-                results.append(result)
+                report["trials"].append(asdict(result))
+                report["diagnostic_errors"] = sorted(node.diagnostic_errors)
+                report["blocking_diagnostic_errors"] = sorted(
+                    node.blocking_diagnostic_errors
+                )
+                _write_report(report_path, report)
                 node.get_logger().info(
                     f"{result.joint} {target:+.1f} rad/s: {'PASS' if result.passed else 'FAIL'}"
                 )
-        report["trials"] = [asdict(result) for result in results]
+                if not result.passed:
+                    details = "; ".join(result.failures)
+                    raise RuntimeError(
+                        f"stopping after failed trial {result.joint} "
+                        f"{target:+.1f} rad/s: {details}"
+                    )
         report["diagnostic_errors"] = sorted(node.diagnostic_errors)
         report["blocking_diagnostic_errors"] = sorted(node.blocking_diagnostic_errors)
         report["passed"] = (
-            all(result.passed for result in results)
+            len(report["trials"]) == len(JOINTS) * 2
+            and all(trial["passed"] for trial in report["trials"])
             and not node.blocking_diagnostic_errors
         )
     except BaseException as exc:
@@ -451,8 +555,7 @@ def main() -> None:
         report["blocking_diagnostic_errors"] = sorted(node.blocking_diagnostic_errors)
         signal.signal(signal.SIGINT, previous_sigint)
         signal.signal(signal.SIGTERM, previous_sigterm)
-        with report_path.open("w", encoding="utf-8") as stream:
-            yaml.safe_dump(report, stream, sort_keys=False)
+        _write_report(report_path, report)
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

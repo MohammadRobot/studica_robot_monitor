@@ -69,14 +69,22 @@ are healthy. This path is read-only and cannot authorize motion.
 
 ## Guarded wheel validation
 
-The validator refuses to move unless the robot-lifted and physical emergency-stop confirmations are both present:
+The validator refuses to move unless the robot-lifted, physical emergency-stop,
+and charged-battery confirmations are all present. It also requires the local
+hardware gate to report a live, internally consistent `ENABLED` state:
 
 ```bash
 ros2 run studica_robot_monitor validate_motors \
-  --robot-lifted --emergency-stop-ready
+  --robot-lifted --emergency-stop-ready --battery-ready
 ```
 
-It atomically replaces `robot_base_controller` with the inactive `motor_test_controller`, ramps and holds each wheel at `+2` and `-2 rad/s`, always sends a final zero, and restores the base controller on every exit path. Results are written beneath `~/robot_test_results` as a YAML report plus an MCAP recording. Camera recording is disabled by default; add `--include-camera` only when it is needed.
+It atomically replaces `robot_base_controller` with the inactive
+`motor_test_controller`, ramps and holds each wheel at `+2` and `-2 rad/s`,
+always sends a final zero, and restores the base controller on every exit path.
+The first failed trial, lost hardware authorization, or blocking diagnostic
+stops the sequence. The YAML report is updated atomically after every trial and
+is accompanied by an MCAP recording beneath `~/robot_test_results`. Camera
+recording is disabled by default; add `--include-camera` only when it is needed.
 
 This utility never invokes Titan autotune.
 
