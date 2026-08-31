@@ -2,6 +2,7 @@ std_msgs/Header header
 MotorTelemetry[] motors
 float64 controller_temperature_c
 float64 temperature_age_sec
+bool temperature_safety_enabled
 bool pid_supported
 uint8 pid_type
 bool fault_latched

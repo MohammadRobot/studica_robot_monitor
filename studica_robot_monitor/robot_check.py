@@ -91,6 +91,7 @@ class MotorControllerObservation:
     motors: Tuple[MotorObservation, ...] = ()
     temperature_c: float = math.nan
     temperature_age_sec: float = math.inf
+    temperature_safety_enabled: bool = True
     pid_supported: bool = False
     pid_type: int = 0
     fault_latched: bool = False
@@ -383,7 +384,15 @@ def motor_results(motor: MotorControllerObservation) -> list[CheckResult]:
     else:
         results.append(CheckResult("Fault latch", CheckLevel.PASS, "not latched"))
 
-    if not math.isfinite(motor.temperature_c):
+    if not motor.temperature_safety_enabled:
+        results.append(
+            CheckResult(
+                "Titan temperature",
+                CheckLevel.WARN,
+                "telemetry is untrusted and excluded from the motion safety gate",
+            )
+        )
+    elif not math.isfinite(motor.temperature_c):
         results.append(CheckResult("Titan temperature", CheckLevel.FAIL, "temperature is unavailable"))
     elif not math.isfinite(motor.temperature_age_sec) or motor.temperature_age_sec > 3.0:
         results.append(CheckResult("Titan temperature", CheckLevel.FAIL, "temperature feedback is stale"))
@@ -547,6 +556,7 @@ class RobotCheckNode(Node):
             motors=motors,
             temperature_c=message.controller_temperature_c,
             temperature_age_sec=message.temperature_age_sec,
+            temperature_safety_enabled=message.temperature_safety_enabled,
             pid_supported=message.pid_supported,
             pid_type=_uint8(message.pid_type),
             fault_latched=message.fault_latched,

@@ -24,6 +24,7 @@ def dynamic_state(
     pid_supported=1.0,
     pid_type=2.0,
     temperature_age=0.01,
+    temperature_safety_enabled=1.0,
     safety=None,
 ):
     message = DynamicJointState()
@@ -44,6 +45,7 @@ def dynamic_state(
     titan.interface_names = [
         "controller_temperature",
         "temperature_age",
+        "temperature_safety_enabled",
         "pid_supported",
         "pid_type",
         "fault_latched",
@@ -54,6 +56,7 @@ def dynamic_state(
     titan.values = [
         temperature,
         temperature_age,
+        temperature_safety_enabled,
         pid_supported,
         pid_type,
         0.0,
@@ -154,6 +157,13 @@ def test_synthetic_malformed_sensors_overtemperature_and_controllers():
 
         node._on_joint_state(dynamic_state(temperature_age=3.1))
         assert node._titan_diagnostic().level == DiagnosticStatus.ERROR
+
+        node._on_joint_state(
+            dynamic_state(temperature=-3.0, temperature_safety_enabled=0.0)
+        )
+        untrusted = node._titan_diagnostic()
+        assert untrusted.level == DiagnosticStatus.WARN
+        assert "untrusted" in untrusted.message
 
         node._on_joint_state(dynamic_state(pid_supported=0.0, pid_type=0.0))
         assert node._titan_diagnostic().level == DiagnosticStatus.OK

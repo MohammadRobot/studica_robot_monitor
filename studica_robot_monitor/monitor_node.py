@@ -337,6 +337,9 @@ class RobotMonitor(Node):
         titan = self._titan_interfaces
         message.controller_temperature_c = titan.get("controller_temperature", math.nan)
         message.temperature_age_sec = titan.get("temperature_age", math.inf)
+        message.temperature_safety_enabled = (
+            titan.get("temperature_safety_enabled", 1.0) >= 0.5
+        )
         message.pid_supported = titan.get("pid_supported", 0.0) >= 0.5
         message.pid_type = max(0, int(titan.get("pid_type", 0.0)))
         message.fault_latched = titan.get("fault_latched", 0.0) >= 0.5
@@ -400,12 +403,17 @@ class RobotMonitor(Node):
             return self._status(STALE, "Robot/Control/Titan", "Titan controller state is missing")
         temperature = titan.get("controller_temperature", math.nan)
         temperature_age = titan.get("temperature_age", math.inf)
+        temperature_safety_enabled = titan.get("temperature_safety_enabled", 1.0) >= 0.5
         pid_supported = titan.get("pid_supported", 0.0) >= 0.5
         pid_type = max(0, int(titan.get("pid_type", 0.0)))
         fault_latched = titan.get("fault_latched", 0.0) >= 0.5
         level, message = OK, "Titan controller healthy"
-        if fault_latched or (pid_type == 2 and not pid_supported) or not math.isfinite(temperature):
-            level, message = ERROR, "Titan PID unsupported, temperature invalid, or fault latched"
+        if fault_latched or (pid_type == 2 and not pid_supported):
+            level, message = ERROR, "Titan PID unsupported or fault latched"
+        elif not temperature_safety_enabled:
+            level, message = WARN, "Titan temperature telemetry is untrusted and not safety-rated"
+        elif not math.isfinite(temperature):
+            level, message = ERROR, "Titan temperature telemetry is invalid"
         elif temperature >= self._temperature_error:
             level, message = ERROR, "Titan controller overtemperature"
         elif temperature_age > self._temperature_error_timeout:
@@ -421,6 +429,7 @@ class RobotMonitor(Node):
             [
                 _value("temperature_c", temperature),
                 _value("temperature_age_sec", temperature_age),
+                _value("temperature_safety_enabled", temperature_safety_enabled),
                 _value("pid_supported", pid_supported),
                 _value("pid_type", pid_type),
                 _value("fault_latched", fault_latched),

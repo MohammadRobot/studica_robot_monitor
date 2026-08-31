@@ -45,13 +45,14 @@ def active_topics(rate=10.0):
     }
 
 
-def healthy_motor(temperature=38.0):
+def healthy_motor(temperature=38.0, temperature_safety_enabled=True):
     motors = tuple(MotorObservation(name, 0.01, True, 0, "motor healthy") for name in WHEELS)
     return MotorControllerObservation(
         received=True,
         motors=motors,
         temperature_c=temperature,
         temperature_age_sec=0.1,
+        temperature_safety_enabled=temperature_safety_enabled,
         pid_supported=True,
         pid_type=2,
         fault_latched=False,
@@ -245,6 +246,15 @@ def test_warning_exit_policy_and_report_are_stable():
     assert "STATUS" in report
     assert "Titan temperature" in report
     assert "1 WARN" in report
+
+
+def test_untrusted_titan_temperature_is_reported_but_not_failed():
+    motor = healthy_motor(temperature=-3.0, temperature_safety_enabled=False)
+    _mode, results = evaluate_snapshot(healthy_snapshot(motor=motor), "hardware")
+    temperature = next(result for result in results if result.name == "Titan temperature")
+    assert temperature.level == CheckLevel.WARN
+    assert "excluded from the motion safety gate" in temperature.detail
+    assert report_exit_code(results, strict=False) == 0
 
 
 def test_robot_check_node_source_has_no_publishers_or_command_clients():

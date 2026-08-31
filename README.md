@@ -47,7 +47,7 @@ non-OK monitor TF status never overrides a failed local check.
 
 ## Interfaces
 
-- `/robot_status/motors` (`studica_robot_monitor/msg/MotorTelemetryArray`): per-wheel channel, target/actual velocity, velocity error, position, encoder age/freshness, saturation, and health, plus Titan temperature, firmware, PID capability, and fault latch.
+- `/robot_status/motors` (`studica_robot_monitor/msg/MotorTelemetryArray`): per-wheel channel, target/actual velocity, velocity error, position, encoder age/freshness, saturation, and health, plus Titan temperature, whether temperature safety is enabled, firmware, PID capability, and fault latch.
 - `/diagnostics` (`diagnostic_msgs/msg/DiagnosticArray`): motors, sensors,
   controllers, TF, Titan, physical hardware safety, and Raspberry Pi compute
   health. `Robot/Control/HardwareSafety` is enabled only in hardware mode.
