@@ -33,6 +33,8 @@ JOINTS = [
 ]
 TELEMETRY_TIMEOUT_SEC = 0.5
 HARDWARE_SAFETY_TIMEOUT_SEC = 0.5
+POSITION_VELOCITY_ABS_TOLERANCE_RAD = 0.25
+POSITION_VELOCITY_REL_TOLERANCE = 0.20
 HARDWARE_SAFETY_FIELDS = {
     "input_valid",
     "estop_ok",
@@ -80,9 +82,72 @@ class TrialResult:
     settled_mean_error_rad_s: float
     peak_velocity_rad_s: float
     overshoot_percent: float
+    position_delta_rad: float
+    integrated_velocity_rad: float
+    position_velocity_error_rad: float
+    position_velocity_tolerance_rad: float
+    position_velocity_consistent: bool
     stopped_within_one_sec: bool
     passed: bool
     failures: list[str]
+
+
+@dataclass(frozen=True)
+class PositionVelocityConsistency:
+    """Comparison of encoder position change with integrated RPM velocity."""
+
+    position_delta_rad: float
+    integrated_velocity_rad: float
+    error_rad: float
+    tolerance_rad: float
+    consistent: bool
+
+
+def evaluate_position_velocity_consistency(
+    samples: list[dict], joint: str
+) -> PositionVelocityConsistency:
+    """Reject feedback streams that cannot describe the same wheel motion."""
+    points: list[tuple[float, float, float]] = []
+    for sample in samples:
+        motor = sample.get("motors", {}).get(joint, {})
+        captured_at = sample.get("captured_at", math.nan)
+        velocity = motor.get("actual", math.nan)
+        position = motor.get("position", math.nan)
+        if all(math.isfinite(value) for value in (captured_at, velocity, position)):
+            points.append((captured_at, velocity, position))
+
+    if len(points) < 2:
+        return PositionVelocityConsistency(
+            position_delta_rad=math.nan,
+            integrated_velocity_rad=math.nan,
+            error_rad=math.inf,
+            tolerance_rad=POSITION_VELOCITY_ABS_TOLERANCE_RAD,
+            consistent=False,
+        )
+
+    integrated_velocity = 0.0
+    valid_intervals = 0
+    for previous, current in zip(points, points[1:]):
+        duration = current[0] - previous[0]
+        if duration <= 0.0:
+            continue
+        integrated_velocity += 0.5 * (previous[1] + current[1]) * duration
+        valid_intervals += 1
+
+    position_delta = points[-1][2] - points[0][2]
+    error = abs(position_delta - integrated_velocity)
+    tolerance = max(
+        POSITION_VELOCITY_ABS_TOLERANCE_RAD,
+        POSITION_VELOCITY_REL_TOLERANCE
+        * max(abs(position_delta), abs(integrated_velocity)),
+    )
+    return PositionVelocityConsistency(
+        position_delta_rad=position_delta,
+        integrated_velocity_rad=integrated_velocity,
+        error_rad=error,
+        tolerance_rad=tolerance,
+        consistent=valid_intervals > 0 and error <= tolerance,
+    )
 
 
 class MotorValidator(Node):
@@ -252,13 +317,16 @@ class MotorValidator(Node):
             ):
                 raise RuntimeError("motor telemetry stopped during validation")
             if self.latest_telemetry is not None:
+                captured_at = time.monotonic()
                 samples.append(
                     {
                         "elapsed": time.monotonic() - start,
+                        "captured_at": captured_at,
                         "motors": {
                             motor.joint_name: {
                                 "target": motor.target_velocity_rad_s,
                                 "actual": motor.measured_velocity_rad_s,
+                                "position": motor.position_rad,
                                 "fresh": motor.encoder_fresh,
                             }
                             for motor in self.latest_telemetry.motors
@@ -339,6 +407,14 @@ class MotorValidator(Node):
         if max_uncommanded >= 0.25:
             failures.append("an uncommanded wheel reached 0.25 rad/s")
 
+        consistency = evaluate_position_velocity_consistency(all_samples, joint)
+        if not consistency.consistent:
+            failures.append(
+                "encoder position and RPM integral differed by "
+                f"{consistency.error_rad:.3f} rad "
+                f"(limit {consistency.tolerance_rad:.3f} rad)"
+            )
+
         stopped = False
         for sample in stop_samples:
             actual = sample["motors"].get(joint, {}).get("actual", math.inf)
@@ -358,6 +434,11 @@ class MotorValidator(Node):
             settled_mean_error_rad_s=settled_mean_error,
             peak_velocity_rad_s=peak_velocity,
             overshoot_percent=overshoot_percent,
+            position_delta_rad=consistency.position_delta_rad,
+            integrated_velocity_rad=consistency.integrated_velocity_rad,
+            position_velocity_error_rad=consistency.error_rad,
+            position_velocity_tolerance_rad=consistency.tolerance_rad,
+            position_velocity_consistent=consistency.consistent,
             stopped_within_one_sec=stopped,
             passed=not failures,
             failures=failures,

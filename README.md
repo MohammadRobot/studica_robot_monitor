@@ -86,6 +86,11 @@ stops the sequence. The YAML report is updated atomically after every trial and
 is accompanied by an MCAP recording beneath `~/robot_test_results`. Camera
 recording is disabled by default; add `--include-camera` only when it is needed.
 
+Each trial also integrates measured RPM over the recorded sample times and
+compares it with encoder position change. A disagreement greater than 0.25 rad
+or 20 percent fails the trial. This catches incorrect encoder-resolution or RPM
+scaling even when both streams are fresh and appear to follow the command.
+
 This utility never invokes Titan autotune.
 
 ## Development

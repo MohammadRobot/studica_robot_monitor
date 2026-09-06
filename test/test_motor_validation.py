@@ -1,7 +1,10 @@
 import math
 
 from studica_robot_monitor.health import diagnostic_blocks_motor_validation
-from studica_robot_monitor.motor_validation import hardware_safety_allows_motion
+from studica_robot_monitor.motor_validation import (
+    evaluate_position_velocity_consistency,
+    hardware_safety_allows_motion,
+)
 
 
 ENABLED_GATE = {
@@ -83,3 +86,56 @@ def test_ready_or_inconsistent_hardware_gate_blocks_validation_motion():
 
     inconsistent = dict(ENABLED_GATE, estop_ok=0.0)
     assert not hardware_safety_allows_motion(inconsistent)
+
+
+def _kinematic_sample(captured_at, position, velocity):
+    return {
+        "captured_at": captured_at,
+        "motors": {
+            "front_left_wheel_joint": {
+                "position": position,
+                "actual": velocity,
+            }
+        },
+    }
+
+
+def test_position_and_integrated_velocity_must_describe_the_same_motion():
+    samples = [
+        _kinematic_sample(10.0, 0.0, 1.0),
+        _kinematic_sample(11.0, 1.0, 1.0),
+        _kinematic_sample(12.0, 2.0, 1.0),
+    ]
+
+    result = evaluate_position_velocity_consistency(
+        samples, "front_left_wheel_joint"
+    )
+
+    assert result.consistent
+    assert math.isclose(result.position_delta_rad, 2.0)
+    assert math.isclose(result.integrated_velocity_rad, 2.0)
+    assert math.isclose(result.error_rad, 0.0)
+
+
+def test_factor_of_two_rpm_scaling_is_rejected():
+    samples = [
+        _kinematic_sample(20.0, 0.0, 2.0),
+        _kinematic_sample(21.0, 1.0, 2.0),
+        _kinematic_sample(22.0, 2.0, 2.0),
+    ]
+
+    result = evaluate_position_velocity_consistency(
+        samples, "front_left_wheel_joint"
+    )
+
+    assert not result.consistent
+    assert math.isclose(result.position_delta_rad, 2.0)
+    assert math.isclose(result.integrated_velocity_rad, 4.0)
+    assert math.isclose(result.error_rad, 2.0)
+
+
+def test_missing_kinematic_samples_fail_closed():
+    result = evaluate_position_velocity_consistency([], "front_left_wheel_joint")
+
+    assert not result.consistent
+    assert math.isinf(result.error_rad)
