@@ -40,7 +40,11 @@ SAFETY_FAULT_REASONS = {
 SAFETY_INTERFACES = {
     "input_valid",
     "estop_ok",
-    "enable_active",
+    "start_active",
+    "reset_active",
+    "stop_ok",
+    "start_led_on",
+    "stop_led_on",
     "drive_healthy",
     "motion_enabled",
     "gate_state",
@@ -468,7 +472,11 @@ class RobotMonitor(Node):
         boolean_names = (
             "input_valid",
             "estop_ok",
-            "enable_active",
+            "start_active",
+            "reset_active",
+            "stop_ok",
+            "start_led_on",
+            "stop_led_on",
             "drive_healthy",
             "motion_enabled",
         )
@@ -494,7 +502,8 @@ class RobotMonitor(Node):
 
         input_valid = safety["input_valid"] == 1.0
         estop_ok = safety["estop_ok"] == 1.0
-        enable_active = safety["enable_active"] == 1.0
+        start_active = safety["start_active"] == 1.0
+        stop_ok = safety["stop_ok"] == 1.0
         drive_healthy = safety["drive_healthy"] == 1.0
         motion_enabled = safety["motion_enabled"] == 1.0
         state_name = SAFETY_GATE_STATES[gate_state]
@@ -502,7 +511,9 @@ class RobotMonitor(Node):
         values = [
             _value("input_valid", input_valid),
             _value("estop_ok", estop_ok),
-            _value("enable_active", enable_active),
+            _value("start_active", start_active),
+            _value("reset_active", safety["reset_active"] == 1.0),
+            _value("stop_ok", stop_ok),
             _value("drive_healthy", drive_healthy),
             _value("motion_enabled", motion_enabled),
             _value("gate_state", state_name),
@@ -516,6 +527,16 @@ class RobotMonitor(Node):
                 "motion authorization and gate state disagree",
                 values,
             )
+        if (
+            (gate_state == 3) != (fault_reason != 0)
+            or safety["start_led_on"] != float(motion_enabled)
+            or safety["stop_led_on"] != float(not motion_enabled)
+            or (motion_enabled and not (input_valid and estop_ok and stop_ok and drive_healthy))
+        ):
+            return self._status(
+                ERROR, "Robot/Control/HardwareSafety",
+                "hardware safety state is inconsistent", values,
+            )
         if not input_valid:
             level, message = ERROR, "physical safety input read is invalid"
         elif not estop_ok:
@@ -524,12 +545,14 @@ class RobotMonitor(Node):
             level, message = ERROR, "drive health blocks local authorization"
         elif gate_state == 3 or fault_reason != 0:
             level, message = ERROR, f"local safety fault latched: {fault_name}"
+        elif not stop_ok:
+            level, message = WARN, "physical Stop is pressed or its circuit is open"
         elif gate_state == 0:
-            level, message = WARN, "waiting for local enable to be held OFF"
-        elif gate_state == 1 and enable_active:
-            level, message = WARN, "local enable debounce is in progress"
+            level, message = WARN, "waiting for Start and Reset to be released"
+        elif gate_state == 1 and start_active:
+            level, message = WARN, "Start button debounce is in progress"
         elif gate_state == 1:
-            level, message = OK, "hardware safe and ready; local enable is OFF"
+            level, message = OK, "hardware safe and ready; waiting for a fresh Start press"
         else:
             level, message = OK, "local hardware motion authorization is active"
 

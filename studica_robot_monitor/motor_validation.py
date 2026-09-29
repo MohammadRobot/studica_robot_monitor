@@ -38,7 +38,11 @@ POSITION_VELOCITY_REL_TOLERANCE = 0.20
 HARDWARE_SAFETY_FIELDS = {
     "input_valid",
     "estop_ok",
-    "enable_active",
+    "start_active",
+    "reset_active",
+    "stop_ok",
+    "start_led_on",
+    "stop_led_on",
     "drive_healthy",
     "motion_enabled",
     "gate_state",
@@ -52,10 +56,15 @@ def hardware_safety_allows_motion(values: dict[str, float]) -> bool:
         return False
     if not all(math.isfinite(value) for value in values.values()):
         return False
+    boolean_fields = HARDWARE_SAFETY_FIELDS - {"gate_state", "fault_reason"}
+    if any(values[name] not in (0.0, 1.0) for name in boolean_fields):
+        return False
     return (
         values["input_valid"] == 1.0
         and values["estop_ok"] == 1.0
-        and values["enable_active"] == 1.0
+        and values["stop_ok"] == 1.0
+        and values["start_led_on"] == 1.0
+        and values["stop_led_on"] == 0.0
         and values["drive_healthy"] == 1.0
         and values["motion_enabled"] == 1.0
         and values["gate_state"] == 2.0

@@ -69,7 +69,11 @@ def dynamic_state(
         safety_values = {
             "input_valid": 1.0,
             "estop_ok": 1.0,
-            "enable_active": 0.0,
+            "start_active": 0.0,
+            "reset_active": 0.0,
+            "stop_ok": 1.0,
+            "start_led_on": 0.0,
+            "stop_led_on": 1.0,
             "drive_healthy": 1.0,
             "motion_enabled": 0.0,
             "gate_state": 1.0,
@@ -264,7 +268,9 @@ def test_hardware_safety_diagnostic_is_fail_closed_and_state_aware():
         node._on_joint_state(
             dynamic_state(
                 safety={
-                    "enable_active": 1.0,
+                    "start_active": 0.0,
+                    "start_led_on": 1.0,
+                    "stop_led_on": 0.0,
                     "motion_enabled": 1.0,
                     "gate_state": 2.0,
                 }
@@ -286,12 +292,15 @@ def test_hardware_safety_diagnostic_is_fail_closed_and_state_aware():
             assert unsafe.level == DiagnosticStatus.ERROR
             assert expected in unsafe.message
 
+        node._on_joint_state(dynamic_state(safety={"stop_ok": 0.0}))
+        assert "Stop" in node._hardware_safety_diagnostic().message
+
         node._on_joint_state(
-            dynamic_state(safety={"enable_active": 1.0, "gate_state": 0.0})
+            dynamic_state(safety={"start_active": 1.0, "gate_state": 0.0})
         )
         waiting = node._hardware_safety_diagnostic()
         assert waiting.level == DiagnosticStatus.WARN
-        assert "held OFF" in waiting.message
+        assert "released" in waiting.message
     finally:
         node.destroy_node()
         rclpy.shutdown()

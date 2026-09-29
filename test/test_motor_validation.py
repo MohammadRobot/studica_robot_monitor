@@ -10,7 +10,11 @@ from studica_robot_monitor.motor_validation import (
 ENABLED_GATE = {
     "input_valid": 1.0,
     "estop_ok": 1.0,
-    "enable_active": 1.0,
+    "start_active": 0.0,
+    "reset_active": 0.0,
+    "stop_ok": 1.0,
+    "start_led_on": 1.0,
+    "stop_led_on": 0.0,
     "drive_healthy": 1.0,
     "motion_enabled": 1.0,
     "gate_state": 2.0,
@@ -81,7 +85,8 @@ def test_only_complete_enabled_hardware_gate_allows_validation_motion():
 
 
 def test_ready_or_inconsistent_hardware_gate_blocks_validation_motion():
-    ready = dict(ENABLED_GATE, enable_active=0.0, motion_enabled=0.0, gate_state=1.0)
+    ready = dict(ENABLED_GATE, start_active=0.0, motion_enabled=0.0, gate_state=1.0,
+                 start_led_on=0.0, stop_led_on=1.0)
     assert not hardware_safety_allows_motion(ready)
 
     inconsistent = dict(ENABLED_GATE, estop_ok=0.0)
@@ -139,3 +144,11 @@ def test_missing_kinematic_samples_fail_closed():
 
     assert not result.consistent
     assert math.isinf(result.error_rad)
+
+
+def test_start_release_retains_enable_but_stop_and_invalid_panel_block_motion():
+    assert hardware_safety_allows_motion(dict(ENABLED_GATE, start_active=0.0))
+    assert hardware_safety_allows_motion(dict(ENABLED_GATE, start_active=1.0))
+    for field, value in (("stop_ok", 0.0), ("start_led_on", 0.0),
+                         ("stop_led_on", 1.0), ("reset_active", 0.5)):
+        assert not hardware_safety_allows_motion(dict(ENABLED_GATE, **{field: value}))
