@@ -106,3 +106,13 @@ colcon test-result --verbose
 
 The BSD-3-Clause license is in `LICENSE`. GitHub Actions runs the Humble build,
 unit tests, and package linters on Ubuntu 22.04.
+
+### Physical ROS 2 time checks
+
+With hardware safety monitoring enabled and simulated time inactive, the existing
+`/diagnostics` publisher includes `Robot/Compute/Joint timestamps`. Humble's
+`diagnostic_updater.TimeStampStatus` checks incoming `/dynamic_joint_states`
+headers against this monitor host (0–250 ms). Missing or future messages
+remain visible. This measures the local observation path. Use RoboHiTec OS
+**Card settings → SSH and time sync → Check time** to compare two machines.
+No monitor check sets clocks, rewrites header stamps or changes control gates.

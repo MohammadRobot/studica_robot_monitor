@@ -304,3 +304,26 @@ def test_hardware_safety_diagnostic_is_fail_closed_and_state_aware():
     finally:
         node.destroy_node()
         rclpy.shutdown()
+
+
+def test_physical_joint_timing_uses_standard_status_and_preserves_stamp():
+    rclpy.init()
+    node = RobotMonitor()
+    node._monitor_hardware_safety = True
+    try:
+        assert node._timing_diagnostic().level == DiagnosticStatus.WARN
+        for offset, level in [(1, DiagnosticStatus.ERROR), (-1, DiagnosticStatus.ERROR),
+                              (0, DiagnosticStatus.OK)]:
+            msg = dynamic_state()
+            msg.header.stamp = node.get_clock().now().to_msg()
+            msg.header.stamp.sec += offset
+            sent = (msg.header.stamp.sec, msg.header.stamp.nanosec)
+            node._on_joint_state(msg)
+            status = node._timing_diagnostic()
+            assert isinstance(status, DiagnosticStatus)
+            assert status.name == "Robot/Compute/Joint timestamps"
+            assert status.level == level
+            assert (msg.header.stamp.sec, msg.header.stamp.nanosec) == sent
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
