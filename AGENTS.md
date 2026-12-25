@@ -4,11 +4,31 @@ Keep diagnostics observational. Test stale, missing and invalid telemetry with
 synthetic samples. Preserve existing consumers when changing diagnostic
 schemas.
 
-<!-- BEGIN RoboHiTec Engineering Standard v1.0 -->
-## RoboHiTec Engineering Standard v1.0
+<!-- BEGIN RoboHiTec Engineering Standard v1.1 -->
+## RoboHiTec Engineering Standard v1.1
 
 Apply this baseline alongside project instructions. Preserve stricter safety,
 privacy, ownership and release rules. This standard grants no additional access.
+
+### 15 programming rules
+
+| #  | Rule                            | Meaning                                                           |
+| -- | ------------------------------- | ----------------------------------------------------------------- |
+| 1  | **Standards first**             | Follow official industry standards and documentation.             |
+| 2  | **KISS**                        | Keep it simple. Avoid unnecessary complexity.                     |
+| 3  | **DRY**                         | Don't repeat yourself. Reuse existing components.                 |
+| 4  | **YAGNI**                       | Only build features that are actually needed.                     |
+| 5  | **Avoid reinventing the wheel** | Prefer established libraries and native tools.                    |
+| 6  | **Single source of truth**      | Maintain one authoritative configuration for each setting.        |
+| 7  | **Modular architecture**        | Give each component one clear responsibility.                     |
+| 8  | **Consistency**                 | Follow the same naming, structure and user experience throughout. |
+| 9  | **Security by design**          | Protect credentials, validate inputs and enforce permissions.     |
+| 10 | **Fail safely**                 | Handle failures gracefully and protect existing data.             |
+| 11 | **Test before release**         | Automate unit, integration and end-to-end testing.                |
+| 12 | **Version control**             | Use Git, meaningful commits, branches and reviewed merges.        |
+| 13 | **Backward compatibility**      | Preserve existing configurations, interfaces and user data.       |
+| 14 | **Documentation**               | Keep installation, configuration and usage instructions current.  |
+| 15 | **Backup and rollback**         | Make every deployment recoverable.                                |
 
 ### Choose the simplest supported solution
 
@@ -71,4 +91,4 @@ privacy, ownership and release rules. This standard grants no additional access.
 
 The canonical text is in `RoboHiTec/robohitec-os` under
 `docs/RoboHiTec_Engineering_Standard.md`. Keep this block usable offline.
-<!-- END RoboHiTec Engineering Standard v1.0 -->
+<!-- END RoboHiTec Engineering Standard v1.1 -->
