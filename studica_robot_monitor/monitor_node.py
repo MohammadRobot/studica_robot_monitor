@@ -11,6 +11,7 @@ from typing import Dict, Iterable, Optional
 from control_msgs.msg import DynamicJointState
 from controller_manager_msgs.srv import ListControllers
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
+from diagnostic_updater import DiagnosticStatusWrapper, TimeStampStatus, TimeStampStatusParam
 from nav_msgs.msg import Odometry
 import rclpy
 from rclpy.duration import Duration
@@ -165,6 +166,8 @@ class RobotMonitor(Node):
             self.get_parameter("monitor_hardware_safety").value
         )
 
+        # Humble TimeStampStatus compares against the host clock. Physical data only.
+        self._joint_timing = TimeStampStatus(TimeStampStatusParam(0.0, 0.25))
         self._last_seen: Dict[str, float] = {}
         self._rates: Dict[str, float] = {}
         self._joint_interfaces: Dict[str, Dict[str, float]] = {}
@@ -240,6 +243,8 @@ class RobotMonitor(Node):
         setattr(self, f"_last_{key}", message)
 
     def _on_joint_state(self, message: DynamicJointState) -> None:
+        if self._monitor_hardware_safety and not self.get_clock().ros_time_is_active:
+            self._joint_timing.tick(Time.from_msg(message.header.stamp))
         self._record("joints", message)
         parsed: Dict[str, Dict[str, float]] = {}
         for name, interface_values in zip(message.joint_names, message.interface_values):
@@ -786,6 +791,12 @@ class RobotMonitor(Node):
             ],
         )
 
+    def _timing_diagnostic(self) -> DiagnosticStatus:
+        status = DiagnosticStatusWrapper()
+        status.name = "Robot/Compute/Joint timestamps"
+        status.hardware_id = "ROS 2 host"
+        return self._joint_timing.run(status)
+
     def _publish_diagnostics(self) -> None:
         message = DiagnosticArray()
         message.header.stamp = self.get_clock().now().to_msg()
@@ -793,6 +804,8 @@ class RobotMonitor(Node):
         message.status.append(self._titan_diagnostic())
         if self._monitor_hardware_safety:
             message.status.append(self._hardware_safety_diagnostic())
+            if not self.get_clock().ros_time_is_active:
+                message.status.append(self._timing_diagnostic())
         message.status.extend(self._sensor_diagnostics())
         message.status.append(self._controller_diagnostic())
         message.status.append(self._tf_diagnostic())
