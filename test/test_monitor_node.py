@@ -305,6 +305,7 @@ def test_hardware_safety_diagnostic_is_fail_closed_and_state_aware():
         node.destroy_node()
         rclpy.shutdown()
 
+
 def test_physical_joint_timing_uses_standard_status_and_preserves_stamp():
     rclpy.init()
     node = RobotMonitor()
